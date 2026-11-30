@@ -35,6 +35,12 @@ public enum SSHChannelType: Equatable, NIOSSHSendable {
 
     /// "Forwarded TCP/IP" is a connection that was accepted from a listening socket and is being forwarded to the client.
     case forwardedTCPIP(ForwardedTCPIP)
+
+    /// An agent-forwarding connection: the server opens one for each program that connects to the
+    /// forwarded agent socket (`SSH_AUTH_SOCK`), after the client sent
+    /// `SSHChannelRequestEvent.AgentForwardingRequest` on a session channel. Covers both the
+    /// OpenSSH name "auth-agent@openssh.com" and the RFC 9987 name "agent-connect".
+    case agentForwarding
 }
 
 public extension SSHChannelType {
@@ -114,6 +120,8 @@ extension SSHChannelType {
             self = .directTCPIP(.init(targetHost: message.hostToConnectTo, targetPort: message.portToConnectTo, originatorAddress: message.originatorAddress))
         case .forwardedTCPIP(let message):
             self = .forwardedTCPIP(.init(listeningHost: message.hostListening, listeningPort: message.portListening, originatorAddress: message.originatorAddress))
+        case .authAgent, .agentConnect:
+            self = .agentForwarding
         }
     }
 }
@@ -127,6 +135,8 @@ extension SSHMessage.ChannelOpenMessage.ChannelType {
             self = .directTCPIP(.init(hostToConnectTo: data.targetHost, portToConnectTo: data._targetPort, originatorAddress: data.originatorAddress))
         case .forwardedTCPIP(let data):
             self = .forwardedTCPIP(.init(hostListening: data.listeningHost, portListening: data._listeningPort, originatorAddress: data.originatorAddress))
+        case .agentForwarding:
+            self = .authAgent
         }
     }
 }

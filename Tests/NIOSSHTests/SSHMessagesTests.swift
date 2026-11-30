@@ -491,6 +491,16 @@ final class SSHMessagesTests: XCTestCase {
         XCTAssertEqual(try buffer.readSSHMessage(), message)
         try self.assertCorrectlyManagesPartialRead(message)
 
+        message = SSHMessage.channelOpen(.init(type: .authAgent, senderChannel: 0, initialWindowSize: 42, maximumPacketSize: 24))
+        buffer.writeSSHMessage(message)
+        XCTAssertEqual(try buffer.readSSHMessage(), message)
+        try self.assertCorrectlyManagesPartialRead(message)
+
+        message = SSHMessage.channelOpen(.init(type: .agentConnect, senderChannel: 0, initialWindowSize: 42, maximumPacketSize: 24))
+        buffer.writeSSHMessage(message)
+        XCTAssertEqual(try buffer.readSSHMessage(), message)
+        try self.assertCorrectlyManagesPartialRead(message)
+
         func writeBadMessage(into buffer: inout ByteBuffer, type: String, firstPort: UInt32, secondPort: UInt32) {
             buffer.writeInteger(SSHMessage.ChannelOpenMessage.id)
             buffer.writeSSHString(type.utf8)
@@ -530,6 +540,46 @@ final class SSHMessagesTests: XCTestCase {
         buffer.clear()
         buffer.writeBytes([SSHMessage.ChannelOpenMessage.id, 0, 0])
         XCTAssertNil(try buffer.readSSHMessage())
+    }
+
+    func testAgentChannelOpenWireFormat() throws {
+        // As sshd sends it: type name, sender channel, window, max packet, no type-specific data.
+        for (name, expected) in [("auth-agent@openssh.com", SSHMessage.ChannelOpenMessage.ChannelType.authAgent),
+                                 ("agent-connect", .agentConnect)] {
+            var buffer = ByteBufferAllocator().buffer(capacity: 100)
+            buffer.writeInteger(SSHMessage.ChannelOpenMessage.id)
+            buffer.writeSSHString(name.utf8)
+            buffer.writeInteger(UInt32(7))
+            buffer.writeInteger(UInt32(65536))
+            buffer.writeInteger(UInt32(16384))
+            XCTAssertEqual(try buffer.readSSHMessage(),
+                           .channelOpen(.init(type: expected, senderChannel: 7, initialWindowSize: 65536, maximumPacketSize: 16384)))
+            XCTAssertEqual(buffer.readableBytes, 0)
+            XCTAssertEqual(SSHChannelType(.init(type: expected, senderChannel: 7, initialWindowSize: 1, maximumPacketSize: 1)), .agentForwarding)
+        }
+        XCTAssertEqual(SSHMessage.ChannelOpenMessage.ChannelType(SSHChannelType.agentForwarding), .authAgent)
+    }
+
+    func testAgentForwardingRequest() throws {
+        var buffer = ByteBufferAllocator().buffer(capacity: 100)
+        let message = SSHMessage(SSHChannelRequestEvent.AgentForwardingRequest(wantReply: false), recipientChannel: 3)
+        XCTAssertEqual(message, .channelRequest(.init(recipientChannel: 3, type: .authAgentReq, wantReply: false)))
+        buffer.writeSSHMessage(message)
+
+        // Exact bytes: id, recipient channel, request name, want-reply, and no payload.
+        var expected = ByteBufferAllocator().buffer(capacity: 100)
+        expected.writeInteger(SSHMessage.ChannelRequestMessage.id)
+        expected.writeInteger(UInt32(3))
+        expected.writeSSHString("auth-agent-req@openssh.com".utf8)
+        expected.writeInteger(UInt8(0))
+        XCTAssertEqual(buffer, expected)
+
+        XCTAssertEqual(try buffer.readSSHMessage(), message)
+        try self.assertCorrectlyManagesPartialRead(message)
+
+        guard case .channelRequest(let request) = message else { return XCTFail() }
+        XCTAssertEqual(SSHChannelRequestEvent.fromMessage(request) as? SSHChannelRequestEvent.AgentForwardingRequest,
+                       SSHChannelRequestEvent.AgentForwardingRequest(wantReply: false))
     }
 
     func testChannelOpenConfirmation() throws {

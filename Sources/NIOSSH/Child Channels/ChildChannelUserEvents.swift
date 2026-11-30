@@ -287,6 +287,20 @@ public enum SSHChannelRequestEvent {
         }
     }
 
+    /// Asks the server to forward an SSH agent to this session ("auth-agent-req@openssh.com").
+    ///
+    /// Sent by the client on a session channel before "shell" or "exec". When the server grants it,
+    /// it sets `SSH_AUTH_SOCK` for the session and opens an `SSHChannelType.agentForwarding`
+    /// channel back to the client for each program that connects to that socket.
+    public struct AgentForwardingRequest: Hashable, NIOSSHSendable {
+        /// Whether a reply to this request is desired.
+        public var wantReply: Bool
+
+        public init(wantReply: Bool) {
+            self.wantReply = wantReply
+        }
+    }
+
     /// Delivers a signal to the remote process.
     public struct SignalRequest: Hashable, NIOSSHSendable {
         /// Whether a reply to this request is desired.
@@ -338,6 +352,8 @@ extension SSHChannelRequestEvent {
             return LocalFlowControlRequest(clientCanDo: clientCanDo) as Any
         case .signal(let signalName):
             return SignalRequest(signal: signalName)
+        case .authAgentReq:
+            return AgentForwardingRequest(wantReply: message.wantReply) as Any
         case .unknown:
             return nil
         }
@@ -423,6 +439,13 @@ extension SSHMessage {
     init(_ event: SSHChannelRequestEvent.SignalRequest, recipientChannel: UInt32) {
         let message = SSHMessage.ChannelRequestMessage(recipientChannel: recipientChannel,
                                                        type: .signal(event.signal),
+                                                       wantReply: event.wantReply)
+        self = .channelRequest(message)
+    }
+
+    init(_ event: SSHChannelRequestEvent.AgentForwardingRequest, recipientChannel: UInt32) {
+        let message = SSHMessage.ChannelRequestMessage(recipientChannel: recipientChannel,
+                                                       type: .authAgentReq,
                                                        wantReply: event.wantReply)
         self = .channelRequest(message)
     }

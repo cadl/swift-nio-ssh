@@ -221,6 +221,10 @@ extension SSHMessage {
             case session
             case forwardedTCPIP(ForwardedTCPIP)
             case directTCPIP(DirectTCPIP)
+            /// OpenSSH agent forwarding: "auth-agent@openssh.com". No type-specific data.
+            case authAgent
+            /// RFC 9987 agent forwarding: "agent-connect". No type-specific data.
+            case agentConnect
         }
 
         struct ForwardedTCPIP: Equatable {
@@ -319,6 +323,8 @@ extension SSHMessage {
             case windowChange(WindowChange)
             case xonXoff(Bool)
             case signal(String)
+            /// OpenSSH agent forwarding request: "auth-agent-req@openssh.com". No payload.
+            case authAgentReq
             case unknown
         }
 
@@ -880,6 +886,12 @@ extension ByteBuffer {
 
                 type = .directTCPIP(.init(hostToConnectTo: hostToConnectTo, portToConnectTo: UInt16(portToConnectTo), originatorAddress: originator))
 
+            case "auth-agent@openssh.com":
+                type = .authAgent
+
+            case "agent-connect":
+                type = .agentConnect
+
             default:
                 throw NIOSSHError.unknownPacketType(diagnostic: "Channel request with \(typeRawValue)")
             }
@@ -1075,6 +1087,8 @@ extension ByteBuffer {
                     return nil
                 }
                 type = .signal(signalName)
+            case "auth-agent-req@openssh.com":
+                type = .authAgentReq
             default:
                 type = .unknown
             }
@@ -1385,6 +1399,12 @@ extension ByteBuffer {
 
         case .directTCPIP:
             writtenBytes += self.writeSSHString("direct-tcpip".utf8)
+
+        case .authAgent:
+            writtenBytes += self.writeSSHString("auth-agent@openssh.com".utf8)
+
+        case .agentConnect:
+            writtenBytes += self.writeSSHString("agent-connect".utf8)
         }
 
         writtenBytes += self.writeInteger(message.senderChannel)
@@ -1392,7 +1412,7 @@ extension ByteBuffer {
         writtenBytes += self.writeInteger(message.maximumPacketSize)
 
         switch message.type {
-        case .session:
+        case .session, .authAgent, .agentConnect:
             break
 
         case .forwardedTCPIP(let data):
@@ -1502,6 +1522,8 @@ extension ByteBuffer {
             writtenBytes += self.writeSSHString("xon-xoff".utf8)
         case .signal:
             writtenBytes += self.writeSSHString("signal".utf8)
+        case .authAgentReq:
+            writtenBytes += self.writeSSHString("auth-agent-req@openssh.com".utf8)
         case .unknown:
             preconditionFailure()
         }
@@ -1541,6 +1563,8 @@ extension ByteBuffer {
             writtenBytes += self.writeSSHBoolean(clientCanDo)
         case .signal(let name):
             writtenBytes += self.writeSSHString(name.utf8)
+        case .authAgentReq:
+            break
         case .unknown:
             preconditionFailure()
         }
