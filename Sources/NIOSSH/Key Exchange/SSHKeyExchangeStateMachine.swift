@@ -131,7 +131,7 @@ struct SSHKeyExchangeStateMachine {
                 let exchanger = try self.exchangerForAlgorithm(negotiated.negotiatedKeyExchangeAlgorithm)
 
                 // Ok, we need to send the key exchange message.
-                let publicKeyBuffer = exchanger.initiateKeyExchangeClientSide(allocator: self.allocator)
+                let publicKeyBuffer = try exchanger.initiateKeyExchangeClientSide(allocator: self.allocator)
                 let message = SSHMessage.keyExchangeInit(.init(publicKey: publicKeyBuffer))
                 self.state = .awaitingKeyExchangeInit(exchange: exchanger, negotiated: negotiated)
                 return SSHMultiMessage(message)
@@ -168,7 +168,7 @@ struct SSHKeyExchangeStateMachine {
             let result: SSHMultiMessage
             switch self.role {
             case .client:
-                let publicKeyBuffer = exchanger.initiateKeyExchangeClientSide(allocator: self.allocator)
+                let publicKeyBuffer = try exchanger.initiateKeyExchangeClientSide(allocator: self.allocator)
                 result = SSHMultiMessage(.keyExchange(ourMessage), SSHMessage.keyExchangeInit(.init(publicKey: publicKeyBuffer)))
             case .server:
                 result = SSHMultiMessage(.keyExchange(ourMessage))

@@ -37,7 +37,9 @@ public protocol NIOSSHKeyExchangeAlgorithmProtocol {
 
     init(ourRole: SSHConnectionRole, previousSessionIdentifier: ByteBuffer?)
 
-    func initiateKeyExchangeClientSide(allocator: ByteBufferAllocator) -> ByteBuffer
+    /// The client's key exchange init payload. Throwing (e.g. when the client's key can't be
+    /// generated) stops the handshake before anything is sent.
+    func initiateKeyExchangeClientSide(allocator: ByteBufferAllocator) throws -> ByteBuffer
 
     mutating func completeKeyExchangeServerSide(
         clientKeyExchangeMessage message: ByteBuffer,

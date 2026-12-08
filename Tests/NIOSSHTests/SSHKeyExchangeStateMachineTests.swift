@@ -315,6 +315,60 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         self.assertCompatibleProtection(client: clientInboundProtection, server: serverInboundProtection)
     }
 
+    private func failingKeyExchangePair() -> (client: SSHKeyExchangeStateMachine, server: SSHKeyExchangeStateMachine) {
+        let allocator = ByteBufferAllocator()
+        let loop = EmbeddedEventLoop()
+        // KEXINIT lists the configurations' exchanges; the state machine creates from its own list.
+        var clientConfiguration = SSHClientConfiguration(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
+        clientConfiguration.keyExchangeAlgorithms = [FailingClientKeyExchange.self]
+        var serverConfiguration = SSHServerConfiguration(hostKeys: [.init(ed25519Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())
+        serverConfiguration.keyExchangeAlgorithms = [FailingClientKeyExchange.self]
+        let client = SSHKeyExchangeStateMachine(
+            allocator: allocator,
+            loop: loop,
+            role: .client(clientConfiguration),
+            remoteVersion: Constants.version,
+            keyExchangeAlgorithms: [FailingClientKeyExchange.self],
+            transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
+            previousSessionIdentifier: nil
+        )
+        let server = SSHKeyExchangeStateMachine(
+            allocator: allocator,
+            loop: loop,
+            role: .server(serverConfiguration),
+            remoteVersion: Constants.version,
+            keyExchangeAlgorithms: [FailingClientKeyExchange.self],
+            transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
+            previousSessionIdentifier: nil
+        )
+        return (client, server)
+    }
+
+    func testClientKeyExchangeInitFailureStopsTheHandshake() throws {
+        var (client, server) = self.failingKeyExchangePair()
+        let serverMessage = server.createKeyExchangeMessage()
+        let clientMessage = client.createKeyExchangeMessage()
+        server.send(keyExchange: serverMessage)
+        client.send(keyExchange: clientMessage)
+
+        // The client's init can't be made: handling the server's KEXINIT throws instead of
+        // producing an init message.
+        XCTAssertThrowsError(try client.handle(keyExchange: serverMessage)) { error in
+            XCTAssertTrue(error is FailingClientKeyExchange.KeyGenerationFailed, "\(error)")
+        }
+    }
+
+    func testClientKeyExchangeInitFailureStopsAServerInitiatedExchange() throws {
+        var (client, server) = self.failingKeyExchangePair()
+        let serverMessage = server.createKeyExchangeMessage()
+        server.send(keyExchange: serverMessage)
+
+        // The idle client would answer with its KEXINIT and its init together: it throws instead.
+        XCTAssertThrowsError(try client.handle(keyExchange: serverMessage)) { error in
+            XCTAssertTrue(error is FailingClientKeyExchange.KeyGenerationFailed, "\(error)")
+        }
+    }
+
     func testKeyExchangeWithInvalidGuess() throws {
         // This test verifies that the server will tolerate an invalid guessed negotiation. For this reason we only drive a server,
         // as our code never actually guesses.
@@ -1067,5 +1121,39 @@ private extension SSHKeyExchangeStateMachineTests {
                 preconditionFailure("Unexpected message for testing: \(message)")
             }
         }
+    }
+}
+
+/// A key exchange whose client can't make its key, as when key generation fails.
+private struct FailingClientKeyExchange: NIOSSHKeyExchangeAlgorithmProtocol {
+    struct KeyGenerationFailed: Error {}
+
+    static var keyExchangeInitMessageId: UInt8 { 30 }
+    static var keyExchangeReplyMessageId: UInt8 { 31 }
+    static var keyExchangeAlgorithmNames: [Substring] { ["failing-client-kex@test"] }
+
+    init(ourRole: SSHConnectionRole, previousSessionIdentifier: ByteBuffer?) {}
+
+    func initiateKeyExchangeClientSide(allocator: ByteBufferAllocator) throws -> ByteBuffer {
+        throw KeyGenerationFailed()
+    }
+
+    mutating func completeKeyExchangeServerSide(
+        clientKeyExchangeMessage message: ByteBuffer,
+        serverHostKey: NIOSSHPrivateKey,
+        initialExchangeBytes: inout ByteBuffer,
+        allocator: ByteBufferAllocator,
+        expectedKeySizes: ExpectedKeySizes
+    ) throws -> (KeyExchangeResult, NIOSSHKeyExchangeServerReply) {
+        throw KeyGenerationFailed()
+    }
+
+    mutating func receiveServerKeyExchangePayload(
+        serverKeyExchangeMessage: NIOSSHKeyExchangeServerReply,
+        initialExchangeBytes: inout ByteBuffer,
+        allocator: ByteBufferAllocator,
+        expectedKeySizes: ExpectedKeySizes
+    ) throws -> KeyExchangeResult {
+        throw KeyGenerationFailed()
     }
 }
